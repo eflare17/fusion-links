@@ -808,24 +808,47 @@ vec3 beads(vec2 p, float cell, float t){
   vec2 c = vec2(n - 0.5, n2 - 0.5) * 0.55;
   float rad = mix(0.10, 0.30, h21(id + 3.1));
   /* these stay put for the whole reveal: nothing fades in or out */
-  if (h21(id + 11.3) < 0.45) return vec3(0.0);   /* leave nearly half the spots bare */
+  if (h21(id + 11.3) < 0.56) return vec3(0.0);   /* leave most of the glass bare */
   vec2 d = f - c;
-  float m = smoothstep(rad, rad * 0.55, length(d));
-  if (m > gM) { gM = m; gN = d / max(rad, 0.0001); }
+  /* a drop on vertical glass is not a circle: it hangs, heavier at the bottom */
+  float sag = h21(id + 7.7);
+  vec2 ds = d;
+  /* water hangs a little heavier at the bottom - a little. Past about 1.25
+     it stops reading as a drop and starts reading as a stretched picture. */
+  if (ds.y > 0.0) { ds.y /= mix(1.06, 1.26, sag); }
+  float m = smoothstep(rad, rad * 0.55, length(ds));
+  if (m > gM) { gM = m; gN = ds / max(rad, 0.0001); }
   return vec3(d * cell * m, m);
+}
+
+/* where a running drop sits across its column at this height. One shared path,
+   so the head and the track it leaves behind can never come apart. */
+float trackX(float col, float qy, float n){
+  return (0.25 + n * 0.5) * 0.085
+       + (vnoise(vec2(qy * 6.5, col * 3.1)) - 0.5) * 0.016
+       + (vnoise(vec2(qy * 21.0, col * 1.7)) - 0.5) * 0.006;
+}
+/* the track is not an even stripe: it narrows, widens and breaks up */
+float trackW(float col, float qy, float seed, float behind){
+  float base = 0.014 + 0.010 * seed;
+  float vary = 0.60 + 0.80 * vnoise(vec2(qy * 16.0, col * 2.3));
+  float taper = 1.0 - smoothstep(0.0, 0.26, behind) * 0.45;
+  return base * vary * taper;
+}
+float trackBreak(float col, float qy){
+  return 0.35 + 0.65 * smoothstep(0.20, 0.58, vnoise(vec2(qy * 30.0, col * 5.0)));
 }
 
 /* drops that glide steadily down the glass - no stopping, no trail */
 vec3 runners(vec2 p, float t){
-  vec2 cs = vec2(0.085, 0.5);
+  vec2 cs = vec2(0.034, 0.46);
   float col = floor(p.x / cs.x);
   float sp = 0.09 + 0.13 * h21(vec2(col, 1.7));
   vec2 q = vec2(p.x, p.y - t * sp + h21(vec2(col, 9.1)) * 3.0);
   vec2 g = q / cs; vec2 id = floor(g); vec2 f = fract(g);
   float n = h21(id + 0.37);
-  if (n < 0.42) return vec3(0.0);
-  float wander = sin(q.y * 38.0 + n * 6.28) * 0.012;
-  vec2 hc = vec2((0.25 + n * 0.5) * cs.x + wander, 0.72 * cs.y);
+  if (n < 0.55) return vec3(0.0);
+  vec2 hc = vec2(trackX(col, q.y, n), 0.72 * cs.y);
   vec2 d = f * cs - hc;
   d.x *= 1.06;                                 /* a touch taller than wide, */
   if (d.y < 0.0) d.y *= 0.82;                  /* and slightly heavier at the bottom */
@@ -833,6 +856,57 @@ vec3 runners(vec2 p, float t){
   float m = smoothstep(R, R * 0.8, length(d));
   if (m > gM) { gM = m; gN = d / R; }
   return vec3(d * m, m);
+}
+
+/* The clear track a drop leaves as it runs down. This is the thing that says
+   "water on glass" rather than "bubbles stuck on a picture". */
+float trails(vec2 p, float t){
+  vec2 cs = vec2(0.034, 0.46);
+  float col = floor(p.x / cs.x);
+  float sp = 0.09 + 0.13 * h21(vec2(col, 1.7));
+  vec2 q = vec2(p.x, p.y - t * sp + h21(vec2(col, 9.1)) * 3.0);
+  vec2 g = q / cs; vec2 id = floor(g); vec2 f = fract(g);
+  float best = 0.0;
+  /* the tail has to carry on past the tile it started in, or it ends in a
+     straight cut across the glass */
+  for (int k = 0; k < 2; k++) {
+    vec2 cid = vec2(id.x, id.y - float(k));
+    float n = h21(cid + 0.37);
+    if (n < 0.55) continue;
+    float behind = (f.y + float(k) - 0.72) * cs.y;
+    if (behind < 0.0) continue;
+    float qy = q.y - behind;
+    float dx = abs(f.x * cs.x - trackX(col, qy, n));
+    float W = trackW(col, qy, h21(cid + 5.0), behind);
+    float v = smoothstep(W, W * 0.35, dx) * exp(-behind * 2.3)
+            * smoothstep(0.0, 0.03, behind) * trackBreak(col, qy);
+    best = max(best, v);
+  }
+  return clamp(best, 0.0, 1.0);
+}
+
+/* the lit rim of water either side of a track */
+float trailEdge(vec2 p, float t){
+  vec2 cs = vec2(0.034, 0.46);
+  float col = floor(p.x / cs.x);
+  float sp = 0.09 + 0.13 * h21(vec2(col, 1.7));
+  vec2 q = vec2(p.x, p.y - t * sp + h21(vec2(col, 9.1)) * 3.0);
+  vec2 g = q / cs; vec2 id = floor(g); vec2 f = fract(g);
+  float best = 0.0;
+  for (int k = 0; k < 2; k++) {
+    vec2 cid = vec2(id.x, id.y - float(k));
+    float n = h21(cid + 0.37);
+    if (n < 0.55) continue;
+    float behind = (f.y + float(k) - 0.72) * cs.y;
+    if (behind < 0.0) continue;
+    float qy = q.y - behind;
+    float dx = abs(f.x * cs.x - trackX(col, qy, n));
+    float W = trackW(col, qy, h21(cid + 5.0), behind);
+    float band = smoothstep(W * 1.40, W * 0.95, dx) * smoothstep(W * 0.50, W * 0.95, dx);
+    float v = band * exp(-behind * 2.1) * smoothstep(0.0, 0.035, behind) * trackBreak(col, qy);
+    best = max(best, v);
+  }
+  return clamp(best, 0.0, 1.0);
 }
 
 /* How much extra water the pool is carrying at this height: every drop the blade
@@ -847,7 +921,7 @@ float swallowed(vec2 uv, float asp, float t, float sgn, float xfront){
   for (int i = 0; i < 8; i++) {
     for (int j = -1; j <= 1; j++) {
       vec2 id = vec2(cx - sgn * float(i), cy + float(j));
-      if (h21(id + 11.3) < 0.45) continue;
+      if (h21(id + 11.3) < 0.56) continue;
       float n = h21(id), n2 = h21(id + 19.7);
       vec2 ctr = (id + 0.5 + vec2(n - 0.5, n2 - 0.5) * 0.55) * cell;
       float rad = mix(0.10, 0.30, h21(id + 3.1)) * cell;
@@ -859,7 +933,7 @@ float swallowed(vec2 uv, float asp, float t, float sgn, float xfront){
     }
   }
   /* the big running drops */
-  vec2 cs = vec2(0.085, 0.5);
+  vec2 cs = vec2(0.034, 0.46);
   float rc = floor(xfront * asp / cs.x);
   for (int i = 0; i < 6; i++) {
     float col = rc - sgn * float(i);
@@ -869,7 +943,7 @@ float swallowed(vec2 uv, float asp, float t, float sgn, float xfront){
     for (int j = -1; j <= 1; j++) {
       vec2 id = vec2(col, row + float(j));
       float n = h21(id + 0.37);
-      if (n < 0.42) continue;
+      if (n < 0.55) continue;
       float qy = (id.y + 0.72) * cs.y;
       float hx = (col + 0.25 + n * 0.5) * cs.x + sin(qy * 38.0 + n * 6.28) * 0.012;
       float R = 0.020 + 0.013 * h21(id + 5.0);
@@ -925,15 +999,28 @@ void main(){
 
   film *= 1.0 - shd * (1.0 - m) * 0.30;
 
+  /* where a drop has run, the glass behind it is part cleared. The track itself
+     is darker than the fog, so what sells it is the lit water along its edges. */
+  float tr = trails(pp, t);
+  float trE = trailEdge(pp, t);
+  vec3 clearGlass = mix(texture2D(uTex, uv, 1.1).rgb, vec3(0.80, 0.86, 0.92), 0.30);
+  film = mix(film, clearGlass, tr * 0.80);
+  film += trE * vec3(0.26, 0.29, 0.34) * (0.60 + 0.70 * vnoise(vec2(p.y * 130.0, p.x * 8.0)));
+
   /* each bead is a little dome: it flips and squeezes what's behind it, catches a
      hard glint on the lit side, glows on the far side and goes dark round the rim */
   float r = clamp(length(gN), 0.0, 1.0);
   float hgt = sqrt(1.0 - r * r);
-  vec3 sharp = texture2D(uTex, uv - off * (5.0 + 5.0 * r * r), 1.0).rgb;
-  float spec = smoothstep(0.30, 0.06, length(gN - vec2(-0.40, -0.46)));
-  float caus = smoothstep(0.35, 0.95, dot(gN, vec2(0.55, 0.72))) * smoothstep(1.0, 0.7, r) * 0.30;
-  float rim = smoothstep(0.55, 1.0, r);
-  vec3 dropc = sharp * (0.72 + 0.42 * hgt) * (1.0 - rim * 0.38) + caus + spec * 0.85;
+  vec3 sharp = texture2D(uTex, uv - off * (4.2 + 4.2 * r * r), 0.5).rgb;
+  /* hold a little of the film inside the bead, or on a dark card it reads black */
+  vec3 inner = mix(sharp, film, 0.38);
+  float spec = smoothstep(0.24, 0.02, length(gN - vec2(-0.38, -0.44))) * 0.52
+             + smoothstep(0.60, 0.12, length(gN - vec2(0.32, 0.36))) * 0.12;
+  float caus = smoothstep(0.30, 0.95, dot(gN, vec2(0.55, 0.72))) * smoothstep(1.0, 0.65, r) * 0.20;
+  float rim  = smoothstep(0.62, 1.0, r);
+  float lipLo = smoothstep(0.74, 0.95, r) * smoothstep(1.0, 0.93, r);   /* lit meniscus */
+  vec3 dropc = inner * (0.86 + 0.22 * hgt) * (1.0 - rim * 0.14)
+             + caus + spec + lipLo * vec3(0.30, 0.33, 0.37);
 
   vec3 col = mix(film, dropc, smoothstep(0.15, 0.7, m));
   float a = wet;
