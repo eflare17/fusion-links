@@ -2665,6 +2665,8 @@ void main(){
     S.note   = card.message || '';
     S.val    = card.kind === 'amount' ? 'amount' : 'job';
     S.amount = card.amount || S.amount;
+    /* the small print quotes the day the card was bought, not today */
+    if (card.bought) { BOUGHT_ON = card.bought; }
 
     $('cNo').textContent  = card.code || '';
     $('cExp').textContent = card.expires || '';
