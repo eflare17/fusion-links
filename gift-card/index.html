@@ -766,6 +766,23 @@
     <div class="row" id="rowEmail" style="margin-top:7px"><input class="fld" id="toemail" type="email" placeholder="Their email" autocomplete="off"></div>
     <div class="row" id="rowMob" style="display:none"><input class="fld" id="tomob" type="tel" placeholder="Their mobile, e.g. 0412 345 678" autocomplete="off"></div>
     <div class="hint" id="sendhint">We'll email it to them and send you a copy.</div>
+
+    <div class="ctl-lab" id="whenLab" style="margin:12px 0 7px;width:auto">When should it land?</div>
+    <div class="pills" id="sWhen">
+      <button type="button" class="pill wide on" data-v="now">Send it now</button>
+      <button type="button" class="pill wide" data-v="later">Pick a day</button>
+    </div>
+    <div id="whenbox" style="display:none">
+      <div class="row" style="margin-top:7px">
+        <input class="fld" id="sendday" type="date">
+        <input class="fld" id="sendtime" type="time" value="07:00" style="flex:0 0 116px">
+      </div>
+      <div class="pills" style="margin-top:6px">
+        <button type="button" class="pill" id="qEve">Christmas Eve, 6pm</button>
+        <button type="button" class="pill" id="qDay">Christmas morning</button>
+      </div>
+    </div>
+    <div class="hint" id="whenhint">It'll go out as soon as your payment goes through.</div>
   </div>
 
   <div>
@@ -1149,7 +1166,8 @@ void main(){
     how:'rego', lay:'', film:'vtxCeramic', shadeF:'35%', shadeR:'15%',
     side:'front', paint:'', car:null, val:'job', amount:50, body:'', variant:1, head:'',
     reveal:'present', pickedLay:false,
-    to:'', from:'', note:'', send:'email', skipCar:false
+    to:'', from:'', note:'', send:'email', skipCar:false,
+    when:'now', sendAt:''
   };
   var CARS = [], FALLBACK = false;
 
@@ -1508,6 +1526,69 @@ void main(){
       v === 'email' ? 'We’ll email it to them and send you a copy.' :
       v === 'sms'   ? 'We’ll text them a link to the card, and email you a copy.' :
                       'We’ll email and text it to them, and send you a copy.';
+    whenHint();
+  });
+
+  /* ---- when it lands -------------------------------------------------
+     The card used to go the instant Stripe came back. You can now park it
+     for a morning instead - the buyer still gets their own copy at once,
+     so they know it worked and have something to forward if they want. */
+  function xmas(){
+    var now = new Date(), y = now.getFullYear();
+    if (now > new Date(y, 11, 25, 12, 0)) { y += 1; }   /* past it, aim at next year */
+    return y;
+  }
+  function pad(n){ return (n < 10 ? '0' : '') + n; }
+  function sendAtISO(){
+    var d = ($('sendday').value || '').trim();
+    var t = ($('sendtime').value || '07:00').trim();
+    if (!d) { return ''; }
+    return d + 'T' + (t.length === 5 ? t : '07:00');
+  }
+  function whenHint(){
+    var h = $('whenhint');
+    if (S.when !== 'later') {
+      S.sendAt = '';
+      h.textContent = 'It’ll go out as soon as your payment goes through.';
+      return;
+    }
+    var iso = sendAtISO();
+    S.sendAt = iso;
+    if (!iso) { h.textContent = 'Pick the day it should land.'; return; }
+    var dt = new Date(iso);
+    if (isNaN(dt.getTime())) { h.textContent = 'Pick the day it should land.'; return; }
+    var day = dt.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long' });
+    var hr  = dt.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit' })
+                .replace(':00','').toLowerCase().replace(/\s/g,'');
+    var who = S.send === 'sms' ? 'texted' : S.send === 'both' ? 'emailed and texted' : 'emailed';
+    h.textContent = 'We’ll hold it and it’s ' + who + ' to them on ' + day +
+                    ' at ' + hr + '. You pay today and get your own copy straight away.';
+  }
+  function whenError(){
+    if (S.when !== 'later') { return ''; }
+    var iso = sendAtISO();
+    if (!iso) { return 'Pick the day the card should land.'; }
+    var dt = new Date(iso);
+    if (isNaN(dt.getTime())) { return 'That date did not look right.'; }
+    if (dt.getTime() < Date.now() + 10*60*1000) { return 'Pick a time that is still ahead of us.'; }
+    return '';
+  }
+  segment('sWhen', function(v){
+    S.when = v;
+    $('whenbox').style.display = v === 'later' ? '' : 'none';
+    if (v === 'later' && !$('sendday').value) {
+      $('sendday').value = xmas() + '-12-25';
+      $('sendtime').value = '07:00';
+    }
+    whenHint();
+  });
+  $('sendday').addEventListener('change', whenHint);
+  $('sendtime').addEventListener('change', whenHint);
+  $('qEve').addEventListener('click', function(){
+    $('sendday').value = xmas() + '-12-24'; $('sendtime').value = '18:00'; whenHint();
+  });
+  $('qDay').addEventListener('click', function(){
+    $('sendday').value = xmas() + '-12-25'; $('sendtime').value = '07:00'; whenHint();
   });
 
   segment('how', function(v){
@@ -2117,6 +2198,8 @@ void main(){
     if (mine.indexOf('@') < 1) {
       return stop('We need your email, for the receipt and your own copy.', 'fromemail');
     }
+    var werr = whenError();
+    if (werr) { return stop(werr, 'sendday'); }
 
     btn.disabled = true;
     btn.textContent = 'Setting up payment\u2026';
@@ -2137,7 +2220,8 @@ void main(){
       design: (S.lay ? (S.lay + '-' + S.variant) : 'plain-1') +
         '!' + S.reveal +
         (S.lay === 'custom' && S.head.trim() ? '~' + S.head.trim() : ''),
-      message: S.note.trim()
+      message: S.note.trim(),
+      sendAt: (S.when === 'later' ? sendAtISO() : '')
     };
     var qs = Object.keys(p).map(function(k){
       return encodeURIComponent(k) + '=' + encodeURIComponent(p[k]);
@@ -2310,7 +2394,8 @@ void main(){
         } },
 
       { q:'How should we send it?', s:'',
-        box: pack([sendLab,'sSend','rowEmail','rowMob','fromemail','sendhint']),
+        box: pack([sendLab,'sSend','rowEmail','rowMob','fromemail','sendhint',
+                   'whenLab','sWhen','whenbox','whenhint']),
         ok: function(){
           var email = ($('toemail').value || '').trim();
           var mob   = ($('tomob').value || '').trim();
@@ -2318,6 +2403,7 @@ void main(){
           if ((S.send === 'email' || S.send === 'both') && email.indexOf('@') < 1) { return 'We need their email address.'; }
           if ((S.send === 'sms' || S.send === 'both') && mob.replace(/[^0-9]/g, '').length < 9) { return 'We need their mobile number.'; }
           if (mine.indexOf('@') < 1) { return 'We need your email, for the receipt and your own copy.'; }
+          var w = whenError(); if (w) { return w; }
           return true;
         } },
 
