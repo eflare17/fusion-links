@@ -787,7 +787,7 @@
 
   <div>
     <button class="buy" id="buy" type="button">Continue to payment</button>
-    <div class="buynote">Card is valid 3 years. Paid by card through Stripe.</div>
+    <div class="buynote" id="buynote">Card is valid 3 years. Paid by card through Stripe.</div>
   </div>
 
   <!-- Build stamp: so you can tell downloaded copies apart at a glance. -->
@@ -1301,6 +1301,14 @@ void main(){
   }
   function jobPrice(){ return priceFor(S.body || guessBody(), S.film); }
   function cardAmount(){ return S.val === 'job' ? jobPrice() : S.amount; }
+  /* Christmas 2026: $50 off a whole-job card bought before Christmas Day
+     (Melbourne time). Only for show here - the script works out the real
+     charge, so changing this changes nothing they pay. */
+  var XMAS_OFF = 50, XMAS_ENDS = Date.parse('2026-12-25T00:00:00+11:00');
+  function xmasOff(){
+    return (S.val === 'job' && Date.now() < XMAS_ENDS && jobPrice() - XMAS_OFF >= 20) ? XMAS_OFF : 0;
+  }
+  function payAmount(){ return cardAmount() - xmasOff(); }
 
   function drawValue(){
     var name = carName();
@@ -1326,12 +1334,19 @@ void main(){
            '<br>Use it on any job &middot; top up any time');
     }
     /* the buyer sees the amount; the recipient's card doesn't carry it */
-    $('buy').textContent = 'Continue to payment — $' + cardAmount();
+    var off = xmasOff();
+    $('buy').innerHTML = off
+      ? 'Continue to payment — <s style="opacity:.6;font-weight:500">$' + cardAmount() + '</s> $' + payAmount()
+      : 'Continue to payment — $' + cardAmount();
+    $('buynote').innerHTML = (off
+      ? '<b style="color:#ff6b1a">Christmas offer: $' + off + ' off any full tint card. Ends 24 Dec.</b><br>' : '') +
+      'Card is valid 3 years. Paid by card through Stripe.';
     $('terms').innerHTML = S.val === 'job'
       ? 'Prepaid in full at our prices on ' + BOUGHT_ON + '. If our prices have changed by the time you book, the difference is payable at the job.<br>'
       : '';
     $('valhint').textContent = S.val === 'job'
-      ? 'Covers the whole job at today’s price. Nothing left to pay on the day.'
+      ? ((off ? 'Christmas offer: $' + off + ' off, ends 24 Dec. ' : '') +
+         'Covers the whole job at today’s price. Nothing left to pay on the day.')
       : 'They put the rest towards it when they book.';
     drawBodyRow();
   }
