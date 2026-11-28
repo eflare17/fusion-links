@@ -1305,8 +1305,14 @@ void main(){
      (Melbourne time). Only for show here - the script works out the real
      charge, so changing this changes nothing they pay. */
   var XMAS_OFF = 50, XMAS_ENDS = Date.parse('2026-12-25T00:00:00+11:00');
+  /* not on the offer: single cabs, coupes and 4x4s with sliders */
+  var XMAS_NOT = { '2door_ute':1, '4x4_sliders':1 };
+  function xmasOn(){ return S.val === 'job' && Date.now() < XMAS_ENDS; }
   function xmasOff(){
-    return (S.val === 'job' && Date.now() < XMAS_ENDS && jobPrice() - XMAS_OFF >= 20) ? XMAS_OFF : 0;
+    if (!xmasOn()) { return 0; }
+    if (XMAS_NOT[S.body || guessBody()]) { return 0; }
+    if (/coup[e\u00e9]/i.test(carName() + ' ' + (S.car ? (S.car.slug || '') : ''))) { return 0; }
+    return (jobPrice() - XMAS_OFF >= 20) ? XMAS_OFF : 0;
   }
   function payAmount(){ return cardAmount() - xmasOff(); }
 
@@ -1339,7 +1345,8 @@ void main(){
       ? 'Continue to payment — <s style="opacity:.6;font-weight:500">$' + cardAmount() + '</s> $' + payAmount()
       : 'Continue to payment — $' + cardAmount();
     $('buynote').innerHTML = (off
-      ? '<b style="color:#ff6b1a">Christmas offer: $' + off + ' off any full tint card. Ends 24 Dec.</b><br>' : '') +
+      ? '<b style="color:#ff6b1a">Christmas offer: $' + off + ' off this full tint card. Ends 24 Dec.</b><br>'
+      : (xmasOn() ? 'The Christmas $' + XMAS_OFF + ' off doesn\u2019t cover single cabs, coupes or 4x4s with sliders.<br>' : '')) +
       'Card is valid 3 years. Paid by card through Stripe.';
     $('terms').innerHTML = S.val === 'job'
       ? 'Prepaid in full at our prices on ' + BOUGHT_ON + '. If our prices have changed by the time you book, the difference is payable at the job.<br>'
